@@ -328,6 +328,9 @@
       <button class="secbtn" id="btnPullNow" style="margin-top:0">今すぐ同期</button></div>
     <p class="hint" id="syncStatus" style="margin-top:8px">未連携：データはこの端末内にのみ保存されます。</p>
 
+    <div class="switch" style="margin-top:12px"><div class="txt">商品名の自動取得<small>未登録JANを連携先で商品名検索（要・楽天アプリID設定）</small></div>
+      <div class="toggle" id="lookupToggle"></div></div>
+
     <div class="divider"></div>
     <p class="lab" style="font-size:13px;font-weight:700;color:var(--muted)">📁 CSV入出力</p>
     <button class="primary" id="btnExport">📤 在庫をCSVで書き出し</button>
@@ -340,6 +343,9 @@
     <button class="secbtn" id="btnSelectFromMenu" style="margin-top:0">☑️ 選択して複数削除</button>
     <button class="ghost" id="btnDeleteExpired" style="margin-top:9px">⏰ 期限切れをまとめて削除</button>
     <button class="ghost" id="btnClear">⚠️ 全データを消去</button>
+
+    <div class="divider"></div>
+    <button class="primary" id="btnMenuHome">✕ 閉じる（ホームに戻る）</button>
   </div>
 </div>
 
@@ -375,7 +381,7 @@ const Settings={get:k=>reqP(store("settings").get(k)),put:(k,v)=>reqP(store("set
 /* ---------- State ---------- */
 let items=[], sortMode="expiry", editingId=null;
 let selectMode=false, selectedIds=new Set();
-let SHEET_URL="", continuousMode=false;
+let SHEET_URL="", continuousMode=false, autoLookup=false;
 let entryExpiry=""; // current value in entry form
 
 /* ---------- Utils ---------- */
@@ -491,9 +497,30 @@ async function openEntry(rec){
   $("#fQty").value=rec?.qty??1; $("#fNote").value=rec?.note??"";
   $("#btnDelete").style.display=editingId?"block":"none";
   $("#masterHint").style.display="none";
-  if(!editingId&&rec?.jan){const m=await Master.get(rec.jan);if(m&&m.name){$("#fName").value=m.name;$("#masterHint").style.display="block";}}
   openSheet("entryScrim");
+  if(!editingId&&rec?.jan){
+    const m=await Master.get(rec.jan);
+    if(m&&m.name){$("#fName").value=m.name;$("#masterHint").textContent="📒 マスタに登録済み。名称を変えると次回以降も更新されます。";$("#masterHint").style.display="block";}
+    else if(autoLookup&&SHEET_URL){
+      const myJan=rec.jan;
+      $("#masterHint").textContent="🔎 商品名を取得中…";$("#masterHint").style.display="block";
+      lookupName(myJan).then(nm=>{
+        if($("#fJan").value.trim()!==myJan)return; // 別の入力に切替わっていたら無視
+        if(nm&&!$("#fName").value.trim()){$("#fName").value=nm;$("#masterHint").textContent="✨ 自動取得した候補名です（必要なら修正してください）";}
+        else if(nm){$("#masterHint").textContent="🔎 候補："+nm;}
+        else{$("#masterHint").style.display="none";}
+      });
+    }
+  }
   if(!rec?.name)setTimeout(()=>$("#fName").focus(),250);
+}
+async function lookupName(jan){
+  if(!SHEET_URL)return null;
+  try{
+    const url=SHEET_URL+(SHEET_URL.includes("?")?"&":"?")+"action=lookup&jan="+encodeURIComponent(jan);
+    const r=await fetch(url); const j=await r.json();
+    return (j&&j.ok&&j.name)?j.name:null;
+  }catch(e){return null;}
 }
 $("#qMinus").onclick=()=>{const f=$("#fQty");f.value=Math.max(0,(+f.value||0)-1);};
 $("#qPlus").onclick=()=>{const f=$("#fQty");f.value=(+f.value||0)+1;};
@@ -578,6 +605,7 @@ $("#btnScan").onclick=()=>startScan("register");
 $("#stockScan").onclick=()=>startScan("count");
 $("#btnManual").onclick=()=>{stopScan();closeAllSheets();openEntry({});};
 $("#contToggle").onclick=async()=>{continuousMode=!continuousMode;$("#contToggle").classList.toggle("on",continuousMode);await Settings.put("continuous",continuousMode);};
+$("#lookupToggle").onclick=async()=>{autoLookup=!autoLookup;$("#lookupToggle").classList.toggle("on",autoLookup);await Settings.put("autoLookup",autoLookup);if(autoLookup&&!SHEET_URL)toast("先にSheets連携URLを設定してください");};
 
 async function startScan(purpose){
   scanPurpose=purpose; scanCount=0; scanPaused=false; lastCode="";
@@ -853,6 +881,7 @@ $("#btnClear").onclick=async()=>{
    ================================================================== */
 $("#btnMenu").onclick=()=>{$("#sheetUrl").value=SHEET_URL;updateSyncStatus();openSheet("menuScrim");};
 $("#menuClose").onclick=()=>closeSheet("menuScrim");
+$("#btnMenuHome").onclick=()=>closeSheet("menuScrim");
 $("#menuScrim").addEventListener("click",e=>{if(e.target.id==="menuScrim")closeSheet("menuScrim");});
 $("#btnSaveUrl").onclick=async()=>{
   SHEET_URL=$("#sheetUrl").value.trim();
@@ -902,6 +931,7 @@ async function reload(){items=await Items.all();render();}
     initWheels();
     const su=await Settings.get("sheetUrl"); if(su&&su.v){SHEET_URL=su.v;$("#btnSync").classList.add("linked");}
     const cm=await Settings.get("continuous"); if(cm&&cm.v){continuousMode=true;$("#contToggle").classList.add("on");}
+    const al=await Settings.get("autoLookup"); if(al&&al.v){autoLookup=true;$("#lookupToggle").classList.add("on");}
     // migrate: ensure uid on existing records
     const all=await Items.all(); let need=all.filter(r=>!r.uid);
     for(const r of need){r.uid=genUID();await Items.put(r);}
